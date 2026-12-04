@@ -1,12 +1,12 @@
 // The map's context menu (right click or long press): the names the basemap
 // draws there (places.js), the coordinate of the point, its approximate
-// elevation from the terrain tiles (elevation.js), and two copy items, plain
-// coordinates and MGRS. The parent gives the
+// elevation from the terrain tiles (elevation.js), and three copy items,
+// plain coordinates, MGRS and NMEA. The parent gives the
 // position (px in its own box); the menu flips and clamps itself to stay
 // inside it. Arrow keys, Home and End move between the items; Esc, Tab and a
 // press outside close it.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { encodeMgrs } from "@omcoskun/convert-tools";
+import { encodeMgrs, formatNmea } from "@omcoskun/convert-tools";
 import Icon from "../components/Icon.jsx";
 import { useLanguage } from "../context.js";
 import { COLORS, MONO_FONT, MOTION, PHONE, RADIUS, SHADOW, TYPE, UI_FONT } from "../theme.js";
@@ -49,6 +49,15 @@ export default function ContextMenu({ menu, onClose }) {
     if (latitude == null || longitude == null) return null;
     try {
       return spaceMgrs(encodeMgrs(latitude, longitude, 5));
+    } catch {
+      return null;
+    }
+  }, [latitude, longitude]);
+
+  const nmea = useMemo(() => {
+    if (latitude == null || longitude == null) return null;
+    try {
+      return `${formatNmea(latitude, "latitude")}  ${formatNmea(longitude, "longitude")}`;
     } catch {
       return null;
     }
@@ -153,6 +162,7 @@ export default function ContextMenu({ menu, onClose }) {
     { kind: "coordinates", label: text.mapCopyCoordinates, secondary: null, value: `${fixed(menu.latitude, 6)}, ${fixed(menu.longitude, 6)}` },
   ];
   if (mgrs) items.push({ kind: "mgrs", label: text.mapCopyMgrs, secondary: mgrs, value: mgrs });
+  if (nmea) items.push({ kind: "nmea", label: text.mapCopyNmea, secondary: nmea, value: nmea });
 
   return (
     <Box

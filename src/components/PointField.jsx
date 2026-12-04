@@ -2,7 +2,7 @@ import { useId, useMemo } from "react";
 import { coordinateResults, formatDms } from "@omcoskun/convert-tools";
 import { useLanguage } from "../context.js";
 import { attempt } from "../lib/attempt.js";
-import { formatPairForCopy, pastedText } from "../lib/coordinate-paste.js";
+import { formatPairForCopy, parseNmeaPair, pastedText } from "../lib/coordinate-paste.js";
 import { parsePointList, readPointText } from "../lib/point-text.js";
 import { COLORS, MONO_FONT, MOTION, PHONE, RADIUS, TYPE } from "../theme.js";
 import { Box, visuallyHidden } from "../ui/index.js";
@@ -80,7 +80,7 @@ function Badge({ text, tone }) {
  *   badge?: { text: string, tone: "a" | "b" | "ink" },
  *   value: string,
  *   onChange: (text: string) => void,
- *   onPoints?: (points: { latitude: string, longitude: string }[], info: { swapped: boolean }) => void,
+ *   onPoints?: (points: { latitude: string, longitude: string }[], info: { swapped: boolean, nmea?: object }) => void,
  *   picking?: boolean,
  *   onPick?: () => void,
  *   pickLabel?: string,
@@ -89,9 +89,10 @@ function Badge({ text, tone }) {
  *   copyLabel: string,
  *   showFormats?: boolean,
  * }} props
- *   onPoints: a paste of more than one pair, or of one pair that was only
- *   valid as longitude, latitude (so the swap can be announced); without
- *   it the first pair fills the field. One pair as written fills the field
+ *   onPoints: a paste of more than one pair, of one pair that was only
+ *   valid as longitude, latitude (so the swap can be announced), or of an
+ *   NMEA pair (which brings its typed fields in info.nmea); without it the
+ *   first pair fills the field. One pair as written fills the field
  *   with the pasted text. picking: the next map click places this point;
  *   onPick toggles that, pickLabel names the button. copyLabel names the
  *   copy button, which copies "latitude, longitude". Without badge the
@@ -132,6 +133,12 @@ export default function PointField({
 
   function handlePaste(event) {
     const clipboard = pastedText(event);
+    const nmea = parseNmeaPair(clipboard);
+    if (nmea != null && onPoints) {
+      event.preventDefault();
+      onPoints([{ latitude: nmea.latitude, longitude: nmea.longitude }], { swapped: false, nmea });
+      return;
+    }
     const parsed = parsePointList(clipboard);
     if (parsed == null) return;
     event.preventDefault();

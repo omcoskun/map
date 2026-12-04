@@ -6,7 +6,7 @@
 // Anything that is not clearly a pair yields null, and the caller lets the
 // paste through as a normal paste into the one field.
 
-import { fromDms } from "@omcoskun/convert-tools";
+import { fromDms, parseNmea } from "@omcoskun/convert-tools";
 
 // Hemisphere letters, English and Turkish (Kuzey, Güney, Doğu, Batı). Upper
 // case only: lower-case d, m and s are unit letters in some DMS notations.
@@ -28,6 +28,10 @@ const TRAILING_TOKEN = new RegExp(String.raw`(${NUMBER})\s*°?\s*([${LETTERS}])?
 const LEADING_TOKEN = new RegExp(String.raw`(?:([${LETTERS}])\s*)?(${NUMBER})\s*°?(?:\s+|$)`, "y");
 // Minute or second marks, or a degree sign followed by more digits.
 const ANGLE_MARKS = /['′’"″]|°\s*\d/;
+// One NMEA 0183 field: degrees and whole minutes, then the hemisphere, with
+// or without the comma NMEA sentences put before it (4807.038N, 4807.038,N).
+const NMEA_FIELD = String.raw`(\d{4,5}(?:\.\d+)?)\s*,?\s*([NSEW])`;
+const NMEA_PAIR = new RegExp(String.raw`^\s*${NMEA_FIELD}\s*,?\s*${NMEA_FIELD}\s*$`, "i");
 // Decimals the DMS conversion is written with: 1e-10° is about 0.01 mm,
 // more when the text has finer seconds or minutes (see decimalsFor), up to
 // the 15 a double holds.
@@ -161,6 +165,63 @@ function degreesText(value, decimals = DMS_DECIMALS) {
     .replace(/^-0$/, "0");
 }
 
+/** An NMEA angle's degrees as text: -0 keeps its sign (south/west). */
+function nmeaDegreesText(value, minuteDigits) {
+  if (Object.is(value, -0)) return "-0";
+  return degreesText(value, Math.min(MOST_DECIMALS, Math.max(DMS_DECIMALS, minuteDigits + 3)));
+}
+
+/**
+ * Reads one NMEA 0183 latitude/longitude pair, e.g. "4807.038N, 01131.000E"
+ * or "4807.038,N,01131.000,E", with or without spaces. The hemisphere
+ * letters decide the axis; the fields are returned as typed.
+ * @param {string} input
+ * @returns {null | {
+ *   latitude: string,
+ *   longitude: string,
+ *   longitudeFirst: boolean,
+ *   fields: { latitude: string, longitude: string },
+ * }} null when the text is not exactly one valid NMEA pair
+ */
+export function parseNmeaPair(input) {
+  if (typeof input !== "string") return null;
+  const source = unwrap(normalizeSigns(input).trim());
+  if (source === "" || source.length > 200 || /[\r\n]/.test(source)) return null;
+  const match = NMEA_PAIR.exec(source);
+  if (match == null) return null;
+  const tokens = [
+    { number: match[1], letter: match[2].toUpperCase() },
+    { number: match[3], letter: match[4].toUpperCase() },
+  ];
+  const axisOf = (letter) => (letter === "N" || letter === "S" ? "latitude" : "longitude");
+  const [first, second] = tokens;
+  const firstAxis = axisOf(first.letter);
+  const secondAxis = axisOf(second.letter);
+  if (firstAxis === secondAxis) return null;
+  let firstDegrees;
+  let secondDegrees;
+  try {
+    firstDegrees = parseNmea(`${first.number}${first.letter}`, firstAxis);
+    secondDegrees = parseNmea(`${second.number}${second.letter}`, secondAxis);
+  } catch {
+    return null;
+  }
+  const decimalsOf = (token) => (token.number.split(".")[1] ?? "").length;
+  const latitudeFirst = firstAxis === "latitude";
+  const [latitudeToken, latitudeDegrees, longitudeToken, longitudeDegrees] = latitudeFirst
+    ? [first, firstDegrees, second, secondDegrees]
+    : [second, secondDegrees, first, firstDegrees];
+  return {
+    latitude: nmeaDegreesText(latitudeDegrees, decimalsOf(latitudeToken)),
+    longitude: nmeaDegreesText(longitudeDegrees, decimalsOf(longitudeToken)),
+    longitudeFirst: !latitudeFirst,
+    fields: {
+      latitude: `${latitudeToken.number}${latitudeToken.letter}`,
+      longitude: `${longitudeToken.number}${longitudeToken.letter}`,
+    },
+  };
+}
+
 /** The two angles of a DMS/DDM line, each with its hemisphere letter if any. */
 function dmsParts(line) {
   const letter = `[${LETTERS}]`;
@@ -223,6 +284,10 @@ function dmsPair(line) {
 
 /** All pairs on one line: one pair, two pairs (four decimals) or null. */
 function linePairs(line) {
+  const nmea = parseNmeaPair(line);
+  if (nmea != null) {
+    return [{ latitude: nmea.latitude, longitude: nmea.longitude, swapped: false, longitudeFirst: nmea.longitudeFirst, format: "nmea" }];
+  }
   if (ANGLE_MARKS.test(line)) {
     const pair = dmsPair(line);
     return pair ? [{ ...pair, format: "dms" }] : null;
@@ -244,15 +309,16 @@ function linePairs(line) {
  * Accepted: "41.7399, 34.0177", "41.7399;34.0177", tab, newline or space
  * separated values, surrounding brackets, "-" or "−" signs, hemisphere
  * letters before or after the number (N/S/E/W and Turkish K/G/D/B), decimal
- * commas where unambiguous ("41,7399; 34,0177", "41,7399 34,0177") and
- * DMS/DDM pairs such as 41°44'23.6"N 34°01'03.7"E. Two lines with a pair
+ * commas where unambiguous ("41,7399; 34,0177", "41,7399 34,0177"), DMS/DDM
+ * pairs such as 41°44'23.6"N 34°01'03.7"E and NMEA 0183 pairs such as
+ * "4807.038N, 01131.000E" or "4807.038,N,01131.000,E". Two lines with a pair
  * each, or four numbers, give two pairs.
  *
  * @param {string} input
  * @returns {null | {
  *   points: { latitude: string, longitude: string }[],
  *   swapped: boolean,
- *   format: "decimal" | "dms",
+ *   format: "decimal" | "dms" | "nmea",
  * }} null when the text is not clearly one or two pairs
  */
 export function parseCoordinatePaste(input) {
@@ -273,10 +339,11 @@ export function parseCoordinatePaste(input) {
     else pairs = linePairs(`${lines[0]}\t${lines[1]}`);
   }
   if (pairs == null) return null;
+  const formats = new Set(pairs.map((pair) => pair.format));
   return {
     points: pairs.map(({ latitude, longitude }) => ({ latitude, longitude })),
     swapped: pairs.some((pair) => pair.swapped),
-    format: pairs.some((pair) => pair.format === "dms") ? "dms" : "decimal",
+    format: formats.has("nmea") ? "nmea" : formats.has("dms") ? "dms" : "decimal",
   };
 }
 
@@ -298,6 +365,10 @@ export function readCoordinatePair(input) {
   if (typeof input !== "string") return null;
   const source = unwrap(normalizeSigns(input).trim());
   if (source === "" || source.length > 200 || /[\r\n]/.test(source)) return null;
+  const nmea = parseNmeaPair(source);
+  if (nmea != null) {
+    return { latitude: nmea.latitude, longitude: nmea.longitude, longitudeFirst: nmea.longitudeFirst, guessed: false };
+  }
   const pairs = linePairs(source);
   if (pairs == null || pairs.length !== 1) return null;
   const [{ latitude, longitude, swapped, longitudeFirst }] = pairs;

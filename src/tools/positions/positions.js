@@ -6,16 +6,20 @@
 import {
   coordinateResults,
   decodeMgrs,
+  ecefToGeodetic,
   encodeGeoref,
   formatDdm,
   formatDms,
+  formatNmea,
   fromDdm,
   fromDecimalDegrees,
   fromDms,
   fromGars,
   fromGeoref,
   fromMgrs,
+  fromNmea,
   fromUtmUps,
+  geodeticToEcef,
 } from "@omcoskun/convert-tools";
 import { attempt } from "../../lib/attempt.js";
 import { plainNumber } from "../../lib/number-text.js";
@@ -25,19 +29,23 @@ export const INPUT_FORMATS = Object.freeze([
   { id: "dd", label: "DD" },
   { id: "dms", label: "DMS" },
   { id: "ddm", label: "DDM" },
+  { id: "nmea", label: "NMEA" },
   { id: "mgrs", label: "MGRS" },
   { id: "utm", label: "UTM / UPS" },
+  { id: "ecef", label: "ECEF (XYZ)" },
   { id: "gars", label: "GARS" },
   { id: "georef", label: "GEOREF" },
 ]);
 
-/** Keys of coordinateResults() in display order. */
+/** Output rows in display order: nmea and ecef are written here, the rest come from coordinateResults(). */
 export const OUTPUT_FORMATS = Object.freeze([
   { key: "dd", label: "DD" },
   { key: "dms", label: "DMS" },
   { key: "ddm", label: "DDM" },
+  { key: "nmea", label: "NMEA" },
   { key: "mgrs", label: "MGRS" },
   { key: "utmUps", label: "UTM / UPS" },
+  { key: "ecef", label: "ECEF (XYZ)" },
   { key: "gars", label: "GARS" },
   { key: "georef", label: "GEOREF" },
 ]);
@@ -51,10 +59,16 @@ export function readPoint(format, values) {
       return fromDms(values.dmsLat, values.dmsLon);
     case "ddm":
       return fromDdm(values.ddmLat, values.ddmLon);
+    case "nmea":
+      return fromNmea(values.nmeaLat, values.nmeaLon);
     case "mgrs":
       return fromMgrs(values.mgrs);
     case "utm":
       return fromUtmUps(values.zone, values.hemisphere, values.easting, values.northing);
+    case "ecef": {
+      const point = ecefToGeodetic(values.ecefX, values.ecefY, values.ecefZ);
+      return { ...point, sourceKind: "point" };
+    }
     case "gars":
       return fromGars(values.gars);
     case "georef":
@@ -70,10 +84,12 @@ export const DEFAULT_OUTPUT_OPTIONS = Object.freeze({
   georefPrecision: 4,
   dmsDigits: 5,
   ddmDigits: 7,
+  nmeaDigits: 4,
+  ecefHeight: 0,
   mgrsCorner: false,
 });
 
-/** Digits the core accepts: GEOREF 0 … 5 per axis, DMS seconds and DDM minutes 0 … 9. */
+/** Digits the core accepts: GEOREF 0 … 5 per axis, DMS seconds, DDM and NMEA minutes 0 … 9. */
 export const GEOREF_PRECISIONS = Object.freeze([0, 1, 2, 3, 4, 5]);
 export const ANGLE_DIGITS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
@@ -99,8 +115,10 @@ export function readPointWithOptions(format, values, { mgrsCorner = false } = {}
 const FIELDS = {
   dms: ["dmsLat", "dmsLon"],
   ddm: ["ddmLat", "ddmLon"],
+  nmea: ["nmeaLat", "nmeaLon"],
   mgrs: ["mgrs"],
   utm: ["easting", "northing"],
+  ecef: ["ecefX", "ecefY", "ecefZ"],
   gars: ["gars"],
   georef: ["georef"],
 };
@@ -149,6 +167,10 @@ export function valuesFrom(format, outputs, values, point) {
       const [ddmLat, ddmLon] = split(outputs.ddm);
       return { ...values, ddmLat, ddmLon };
     }
+    case "nmea": {
+      const [nmeaLat, nmeaLon] = split(outputs.nmea);
+      return { ...values, nmeaLat, nmeaLon };
+    }
     case "utm": {
       // "36N  488015.988 E  4420370.844 N" or "UPS N  2000000.000 E  1444542.609 N"
       const match = outputs.utmUps.match(/^(?:(\d+)|UPS )([NS])\s+(\S+) E\s+(\S+) N$/);
@@ -159,6 +181,12 @@ export function valuesFrom(format, outputs, values, point) {
     case "gars":
     case "georef":
       return { ...values, [format]: outputs[format] };
+    case "ecef": {
+      // "X 4113872.925 m  Y 2657285.318 m  Z 4072315.037 m"
+      const match = outputs.ecef.match(/^X (\S+) m\s+Y (\S+) m\s+Z (\S+) m$/);
+      if (match == null) return values;
+      return { ...values, ecefX: match[1], ecefY: match[2], ecefZ: match[3] };
+    }
     default:
       return values;
   }
@@ -173,32 +201,64 @@ export function withPointText(values) {
 // A step of 10^-digits, written without exponentiation.
 const step = (digits) => Number(`1e-${digits}`);
 
+// Metres of an ECEF axis with the output's three decimals (no "-0.000").
+function ecefText(value) {
+  const text = value.toFixed(3);
+  return /^-0\.000$/.test(text) ? "0.000" : text;
+}
+
+/** The height field of the output options as metres; empty means 0. */
+function heightOption(value) {
+  const sourceText = String(value ?? "").trim();
+  return sourceText === "" ? 0 : sourceText.replace(",", ".");
+}
+
 /**
  * Every output of a position with the output options: coordinateResults at
- * the MGRS precision, with DMS, DDM and GEOREF written again at their
- * digits (formatDms, formatDdm, encodeGeoref), and the resolution entries
- * to match.
- * @param {{ latitude: number, longitude: number }} source
- * @param {{ mgrsPrecision?: number, georefPrecision?: number, dmsDigits?: number, ddmDigits?: number }} options
- * @returns {object} the keys of coordinateResults
+ * the MGRS precision, with DMS, DDM, NMEA, ECEF and GEOREF written again at
+ * their digits (formatDms, formatDdm, formatNmea, geodeticToEcef,
+ * encodeGeoref), and the resolution entries to match.
+ * @param {{ latitude: number, longitude: number, height?: number }} source
+ * @param {{ mgrsPrecision?: number, georefPrecision?: number, dmsDigits?: number, ddmDigits?: number,
+ *   nmeaDigits?: number, ecefHeight?: number | string }} options
+ *   ecefHeight wins when given; otherwise an ECEF source's height is used.
+ * @returns {object} the keys of coordinateResults, plus nmea and ecef
  * @throws {import("@omcoskun/convert-tools").ConvertToolsError} INVALID_PRECISION, …
  */
 export function formatOutputs(source, options = {}) {
-  const { mgrsPrecision, georefPrecision, dmsDigits, ddmDigits } = { ...DEFAULT_OUTPUT_OPTIONS, ...options };
+  const { mgrsPrecision, georefPrecision, dmsDigits, ddmDigits, nmeaDigits } = {
+    ...DEFAULT_OUTPUT_OPTIONS,
+    ...options,
+  };
+  // An ECEF input brings its ellipsoidal height; without an explicit height
+  // option the output describes the same point back. Otherwise the field is
+  // the source of truth (default 0).
+  const height =
+    options.ecefHeight === undefined
+      ? Number.isFinite(source.height)
+        ? source.height
+        : 0
+      : heightOption(options.ecefHeight);
   const base = coordinateResults(source, mgrsPrecision);
   const { latitude, longitude } = base;
   const georefCell = georefPrecision === 0 ? 1 : Number(`1e${2 - georefPrecision}`) / 60;
   const dmsStep = step(dmsDigits) / 3600;
   const ddmStep = step(ddmDigits) / 60;
+  const nmeaStep = step(nmeaDigits) / 60;
+  const ecef = geodeticToEcef(latitude, longitude, height);
   return {
     ...base,
     dms: `${formatDms(latitude, "latitude", dmsDigits)}  ${formatDms(longitude, "longitude", dmsDigits)}`,
     ddm: `${formatDdm(latitude, "latitude", ddmDigits)}  ${formatDdm(longitude, "longitude", ddmDigits)}`,
+    nmea: `${formatNmea(latitude, "latitude", nmeaDigits)}  ${formatNmea(longitude, "longitude", nmeaDigits)}`,
+    ecef: `X ${ecefText(ecef.x)} m  Y ${ecefText(ecef.y)} m  Z ${ecefText(ecef.z)} m`,
     georef: encodeGeoref(longitude, latitude, georefPrecision),
     resolution: {
       ...base.resolution,
       dms: { kind: "angular-rounding", stepDegrees: dmsStep, maximumErrorDegrees: dmsStep / 2 },
       ddm: { kind: "angular-rounding", stepDegrees: ddmStep, maximumErrorDegrees: ddmStep / 2 },
+      nmea: { kind: "angular-rounding", stepDegrees: nmeaStep, maximumErrorDegrees: nmeaStep / 2 },
+      ecef: { kind: "grid-rounding", stepMetres: 0.001, maximumErrorMetresPerAxis: 0.0005 },
       georef: { ...base.resolution.georef, cellDegrees: georefCell, maximumCenterOffsetDegreesPerAxis: georefCell / 2 },
     },
   };
@@ -212,7 +272,10 @@ const quoted = (value) => JSON.stringify(String(value ?? "").trim());
  * every option that differs from coordinateResults' own digits.
  */
 export function positionSnippet(format, values, options = {}) {
-  const { mgrsPrecision, georefPrecision, dmsDigits, ddmDigits, mgrsCorner } = { ...DEFAULT_OUTPUT_OPTIONS, ...options };
+  const { mgrsPrecision, georefPrecision, dmsDigits, ddmDigits, nmeaDigits, ecefHeight, mgrsCorner } = {
+    ...DEFAULT_OUTPUT_OPTIONS,
+    ...options,
+  };
   let reader;
   if (format === "dd") {
     const reading = readPointText(values.dd ?? `${values.ddLat}, ${values.ddLon}`);
@@ -221,6 +284,10 @@ export function positionSnippet(format, values, options = {}) {
     reader = mgrsCorner ? `decodeMgrs(${quoted(values.mgrs)}, false)` : `fromMgrs(${quoted(values.mgrs)})`;
   } else if (format === "utm") {
     reader = `fromUtmUps(${[values.zone, values.hemisphere, values.easting, values.northing].map(quoted).join(", ")})`;
+  } else if (format === "nmea") {
+    reader = `fromNmea(${quoted(values.nmeaLat)}, ${quoted(values.nmeaLon)})`;
+  } else if (format === "ecef") {
+    reader = `ecefToGeodetic(${[values.ecefX, values.ecefY, values.ecefZ].map(quoted).join(", ")})`;
   } else {
     const name = { dms: "fromDms", ddm: "fromDdm", gars: "fromGars", georef: "fromGeoref" }[format];
     reader = `${name}(${(FIELDS[format] ?? []).map((key) => quoted(values[key])).join(", ")})`;
@@ -234,6 +301,13 @@ export function positionSnippet(format, values, options = {}) {
   }
   if (ddmDigits !== DEFAULT_OUTPUT_OPTIONS.ddmDigits) {
     lines.push(`formatDdm(point.latitude, "latitude", ${ddmDigits});`, `formatDdm(point.longitude, "longitude", ${ddmDigits});`);
+  }
+  if (nmeaDigits !== DEFAULT_OUTPUT_OPTIONS.nmeaDigits) {
+    lines.push(`formatNmea(point.latitude, "latitude", ${nmeaDigits});`, `formatNmea(point.longitude, "longitude", ${nmeaDigits});`);
+  }
+  const height = heightOption(ecefHeight);
+  if (Number(height) !== 0) {
+    lines.push(`geodeticToEcef(point.latitude, point.longitude, ${quoted(height)});`);
   }
   return lines.join("\n");
 }
@@ -262,6 +336,7 @@ export function compactNumber(value, maximumDigits = 12) {
 const ANGLE_UNITS = {
   dms: { perDegree: 3600, symbol: "″" },
   ddm: { perDegree: 60, symbol: "′" },
+  nmea: { perDegree: 60, symbol: "′" },
 };
 
 /**

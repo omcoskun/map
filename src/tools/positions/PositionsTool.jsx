@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import CallSnippet from "../../components/CallSnippet.jsx";
 import Chips from "../../components/Chips.jsx";
 import DataList, { DataRow } from "../../components/DataList.jsx";
@@ -25,6 +25,7 @@ import {
   GEOREF_PRECISIONS,
   INPUT_FORMATS,
   OUTPUT_FORMATS,
+  compactNumber,
   formatOutputs,
   handoffPoint,
   positionSnippet,
@@ -39,7 +40,7 @@ import {
 const singleSpaced = (value) => value.replace(/\s{2,}/g, " ");
 
 /**
- * The position tool (#positions, spec 8.2): one position in seven formats
+ * The position tool (#positions, spec 8.2): one position in nine formats
  * on the workspace map. The input is one format's fields (DD is one point
  * field); a map click or a drag of the ink pin sets the position as DD. The
  * result widget shows DD with MGRS and UTM/UPS; the details list every
@@ -66,6 +67,15 @@ export default function PositionsTool() {
     [reading, options],
   );
   const value = outputs?.ok ? outputs.value : null;
+
+  // An ECEF input decoded an ellipsoidal height: show it so the ECEF output
+  // can describe the same point back. Rounded to the output's millimetres.
+  useEffect(() => {
+    if (format !== "ecef" || reading.status !== "valid" || !Number.isFinite(reading.source.height)) return;
+    const rounded = compactNumber(reading.source.height, 3);
+    const height = Number(rounded) === 0 ? "0" : rounded;
+    setOptions((current) => (String(current.ecefHeight ?? "") === height ? current : { ...current, ecefHeight: height }));
+  }, [format, reading]);
 
   function setValue(key, input) {
     setValues((current) => ({ ...current, [key]: input }));
@@ -105,9 +115,15 @@ export default function PositionsTool() {
     setFitRequest((count) => count + 1);
   }
 
-  function pastePoints(points, { swapped }) {
+  function pastePoints(points, { swapped, nmea } = {}) {
     const [point] = points;
-    setValue("dd", formatPairForCopy(point.latitude, point.longitude));
+    if (nmea) {
+      // An NMEA pair opens in the NMEA input, with the pasted fields as typed.
+      setFormat("nmea");
+      setValues((current) => ({ ...current, nmeaLat: nmea.fields.latitude, nmeaLon: nmea.fields.longitude }));
+    } else {
+      setValue("dd", formatPairForCopy(point.latitude, point.longitude));
+    }
     const notice = fill(text.pastedCoordinate, point);
     setPasteNotice(swapped ? `${notice} ${text.pastedSwapped}` : notice);
   }
@@ -176,6 +192,11 @@ export default function PositionsTool() {
                 note={
                   <>
                     {resolutionLabel(key, value.resolution[key], text)}
+                    {key === "ecef" && (
+                      <Box component="span" sx={{ display: "block" }}>
+                        {text.ecefHeightHint}
+                      </Box>
+                    )}
                     {key === "gars" && (
                       <Box component="span" sx={{ display: "block", color: COLORS.warn }}>
                         {text.areaSource}
@@ -218,6 +239,16 @@ export default function PositionsTool() {
           <Field id="ddm-digits" select label={text.ddmDigits} value={options.ddmDigits} onChange={(input) => setOption("ddmDigits", Number(input))}>
             {digitItems(ANGLE_DIGITS)}
           </Field>
+          <Field id="nmea-digits" select label={text.nmeaDigits} value={options.nmeaDigits} onChange={(input) => setOption("nmeaDigits", Number(input))}>
+            {digitItems(ANGLE_DIGITS)}
+          </Field>
+          <Field
+            id="ecef-height"
+            label={text.ecefHeight}
+            value={String(options.ecefHeight ?? "")}
+            onChange={(input) => setOption("ecefHeight", input)}
+            inputMode="decimal"
+          />
           {format === "mgrs" && (
             <Field
               id="mgrs-point"

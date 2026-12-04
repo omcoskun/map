@@ -1,6 +1,7 @@
 import Field from "../../components/Field.jsx";
 import PointField from "../../components/PointField.jsx";
 import { useLanguage } from "../../context.js";
+import { parseNmeaPair, pastedText } from "../../lib/coordinate-paste.js";
 import { Box, MenuItem } from "../../ui/index.js";
 
 const SINGLE_FIELD_PLACEHOLDERS = {
@@ -27,6 +28,15 @@ const pairSx = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(
 export default function CoordinateInputFields({ format, values, setValue, onPoints }) {
   const { text } = useLanguage();
 
+  // A full NMEA pair pasted into either NMEA field fills both.
+  function pasteNmea(event) {
+    const pair = parseNmeaPair(pastedText(event));
+    if (pair == null) return;
+    event.preventDefault();
+    setValue("nmeaLat", pair.fields.latitude);
+    setValue("nmeaLon", pair.fields.longitude);
+  }
+
   if (format === "dd") {
     return (
       <PointField
@@ -40,10 +50,11 @@ export default function CoordinateInputFields({ format, values, setValue, onPoin
     );
   }
 
-  if (format === "dms" || format === "ddm") {
+  if (format === "dms" || format === "ddm" || format === "nmea") {
     const placeholders = {
       dms: [`39°56'00.114"N`, `032°51'35.071"E`],
       ddm: [`39°56.0019'N`, `032°51.5845'E`],
+      nmea: ["0000.0000N", "00000.0000E"],
     }[format];
     return (
       <Box sx={pairSx}>
@@ -52,6 +63,7 @@ export default function CoordinateInputFields({ format, values, setValue, onPoin
           label={text.latitude}
           value={values[`${format}Lat`]}
           onChange={(value) => setValue(`${format}Lat`, value)}
+          onPaste={format === "nmea" ? pasteNmea : undefined}
           placeholder={placeholders[0]}
         />
         <Field
@@ -59,7 +71,39 @@ export default function CoordinateInputFields({ format, values, setValue, onPoin
           label={text.longitude}
           value={values[`${format}Lon`]}
           onChange={(value) => setValue(`${format}Lon`, value)}
+          onPaste={format === "nmea" ? pasteNmea : undefined}
           placeholder={placeholders[1]}
+        />
+      </Box>
+    );
+  }
+
+  if (format === "ecef") {
+    return (
+      <Box sx={pairSx}>
+        <Field
+          id="ecef-x"
+          label={text.ecefX}
+          value={values.ecefX}
+          onChange={(value) => setValue("ecefX", value)}
+          placeholder="4113872.925"
+          inputMode="decimal"
+        />
+        <Field
+          id="ecef-y"
+          label={text.ecefY}
+          value={values.ecefY}
+          onChange={(value) => setValue("ecefY", value)}
+          placeholder="2657285.318"
+          inputMode="decimal"
+        />
+        <Field
+          id="ecef-z"
+          label={text.ecefZ}
+          value={values.ecefZ}
+          onChange={(value) => setValue("ecefZ", value)}
+          placeholder="4072315.037"
+          inputMode="decimal"
         />
       </Box>
     );
