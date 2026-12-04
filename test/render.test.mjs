@@ -190,6 +190,52 @@ test("the position tool floats its two widgets and shows Ankara's position and g
   assert.ok(text.includes(lang.tr.text.outputOptions) && text.includes(lang.tr.text.libraryCall));
 });
 
+test("an invalid ellipsoidal height only marks the ECEF row and its field", async () => {
+  const { default: PositionsTool } = await import("../src/tools/positions/PositionsTool.jsx");
+  const { DEFAULT_OUTPUT_OPTIONS } = await import("../src/tools/positions/positions.js");
+  const { ConfigContext, LanguageContext } = await import("../src/context.js");
+  const { HandoffContext, createHandoffStore } = await import("../src/shell/handoff.js");
+  const { ToolMemoryContext, createToolMemory } = await import("../src/shell/tool-memory.js");
+  const { WorkspaceApiContext, WorkspaceContext } = await import("../src/shell/workspace-context.js");
+  const memory = createToolMemory();
+  memory.set("positions.options", { ...DEFAULT_OUTPUT_OPTIONS, ecefHeight: "-" });
+  const api = { publish() {}, setHandlers() {}, withdraw() {}, registerWidget() {} };
+  const html = renderToString(
+    createElement(
+      ConfigContext.Provider,
+      { value: config },
+      createElement(
+        LanguageContext.Provider,
+        { value: { language: "tr", languageNames: { tr: "Türkçe", en: "English" }, ...lang.tr } },
+        createElement(
+          HandoffContext.Provider,
+          { value: createHandoffStore() },
+          createElement(
+            ToolMemoryContext.Provider,
+            { value: memory },
+            createElement(
+              WorkspaceApiContext.Provider,
+              { value: api },
+              createElement(
+                WorkspaceContext.Provider,
+                { value: { expanded: false, mapStatus: "loading", toolOpen: true, closeTool() {} } },
+                createElement(PositionsTool),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  const text = visibleText(html);
+  // The coordinate and every other output stay; only the ECEF row carries the code.
+  assert.ok(text.includes("36 S VK 88015 20370"), text);
+  assert.ok(text.includes(lang.tr.errors.INVALID_NUMBER), text);
+  assert.ok(text.includes("(INVALID_NUMBER)"), text);
+  assert.match(html, /<input(?=[^>]*id="ecef-height")(?=[^>]*aria-invalid="true")[^>]*>/);
+  assert.ok(!text.includes("geodeticToEcef("), "the snippet leaves the invalid call out");
+});
+
 test("the CRS tool floats its two widgets and shows EPSG:4326 -> EPSG:3857 from the contract vector", () => {
   const row = vector("coordinate-projections.csv", "crs-mercator-ankara");
   const { html, text } = renderTool("crs");

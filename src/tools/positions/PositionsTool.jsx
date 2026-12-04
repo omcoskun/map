@@ -67,6 +67,7 @@ export default function PositionsTool() {
     [reading, options],
   );
   const value = outputs?.ok ? outputs.value : null;
+  const ecefError = value?.errors?.ecef ?? null;
 
   // An ECEF input decoded an ellipsoidal height: show it so the ECEF output
   // can describe the same point back. Rounded to the output's millimetres.
@@ -183,29 +184,36 @@ export default function PositionsTool() {
             {sourceNote(reading.source, text)}
           </Box>
           <DataList>
-            {OUTPUT_FORMATS.map(({ key, label }) => (
-              <DataRow
-                key={key}
-                label={label}
-                value={value[key]}
-                copyValue={value[key]}
-                note={
-                  <>
-                    {resolutionLabel(key, value.resolution[key], text)}
-                    {key === "ecef" && (
-                      <Box component="span" sx={{ display: "block" }}>
-                        {text.ecefHeightHint}
-                      </Box>
-                    )}
-                    {key === "gars" && (
-                      <Box component="span" sx={{ display: "block", color: COLORS.warn }}>
-                        {text.areaSource}
-                      </Box>
-                    )}
-                  </>
-                }
-              />
-            ))}
+            {OUTPUT_FORMATS.map(({ key, label }) => {
+              const error = value.errors?.[key] ?? null;
+              return (
+                <DataRow
+                  key={key}
+                  label={label}
+                  value={error ? "—" : value[key]}
+                  copyValue={error ? undefined : value[key]}
+                  note={
+                    error ? (
+                      <ErrorMessage summary={text.invalid} code={error} />
+                    ) : (
+                      <>
+                        {resolutionLabel(key, value.resolution[key], text)}
+                        {key === "ecef" && (
+                          <Box component="span" sx={{ display: "block" }}>
+                            {text.ecefHeightHint}
+                          </Box>
+                        )}
+                        {key === "gars" && (
+                          <Box component="span" sx={{ display: "block", color: COLORS.warn }}>
+                            {text.areaSource}
+                          </Box>
+                        )}
+                      </>
+                    )
+                  }
+                />
+              );
+            })}
           </DataList>
         </Disclosure>
       )}
@@ -248,6 +256,7 @@ export default function PositionsTool() {
             value={String(options.ecefHeight ?? "")}
             onChange={(input) => setOption("ecefHeight", input)}
             inputMode="decimal"
+            error={ecefError != null}
           />
           {format === "mgrs" && (
             <Field
@@ -305,7 +314,9 @@ export default function PositionsTool() {
           sx={{ display: "flex", flexDirection: "column", gap: 1 }}
         >
           <CoordinateInputFields format={format} values={values} setValue={setValue} onPoints={pastePoints} />
-          {format === "dd" && <PasteHint hint={text.pasteHint} notice={pasteNotice} sx={{ fontSize: TYPE.meta }} />}
+          {(format === "dd" || (format === "nmea" && pasteNotice !== "")) && (
+            <PasteHint hint={text.pasteHint} notice={pasteNotice} sx={{ fontSize: TYPE.meta }} />
+          )}
           <Box component="p" sx={{ m: 0, color: COLORS.muted, fontSize: TYPE.meta }}>
             {text.wgs84}
           </Box>
