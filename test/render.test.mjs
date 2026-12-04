@@ -679,6 +679,14 @@ test("the context menu shows the point's approximate elevation once it is read, 
   assert.ok(!(await contextMenuText(null)).includes(tr));
 });
 
+test("the context menu offers the NMEA pair in the same style as the other copy items", async () => {
+  const menu = await contextMenuText(null);
+  assert.ok(menu.includes(lang.tr.text.mapCopyNmea), menu);
+  assert.ok(menu.includes("3956.0019N 03251.5845E"), menu);
+  const english = await contextMenuText(null, "en");
+  assert.ok(english.includes(lang.en.text.mapCopyNmea), english);
+});
+
 test("the context menu names what the basemap draws at the point, above its coordinates, and nothing when there is nothing", async () => {
   const { default: ContextMenu } = await import("../src/map/ContextMenu.jsx");
   const { LanguageContext } = await import("../src/context.js");

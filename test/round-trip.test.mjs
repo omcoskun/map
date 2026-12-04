@@ -47,14 +47,14 @@ const ROUND_OFF = 1e-13;
 const angularGap = (first, second) => Math.abs(((((first - second) % 360) + 540) % 360) - 180);
 
 // Output key of each input format, for writing a read position again.
-const OUTPUT_OF = { dms: "dms", ddm: "ddm", utm: "utmUps", mgrs: "mgrs", gars: "gars", georef: "georef" };
+const OUTPUT_OF = { dms: "dms", ddm: "ddm", nmea: "nmea", utm: "utmUps", mgrs: "mgrs", ecef: "ecef", gars: "gars", georef: "georef" };
 
 test("every position format reads back within its stated resolution and writes the same text again", () => {
   const failures = [];
   let checked = 0;
   let zoneChanges = 0;
   for (const point of points(400)) {
-    const options = { dmsDigits: integer(10), ddmDigits: integer(10), mgrsPrecision: integer(6), georefPrecision: integer(6) };
+    const options = { dmsDigits: integer(10), ddmDigits: integer(10), nmeaDigits: integer(10), mgrsPrecision: integer(6), georefPrecision: integer(6) };
     const outputs = formatOutputs(point, options);
     const ddText = { latitude: plainNumber(point.latitude), longitude: plainNumber(point.longitude) };
     for (const { id: format } of INPUT_FORMATS) {
@@ -76,6 +76,13 @@ test("every position format reads back within its stated resolution and writes t
         // Half a step, plus the round-off of adding up degrees, minutes and seconds.
         const half = outputs.resolution[format].maximumErrorDegrees + ROUND_OFF;
         within = latitudeGap <= half && longitudeGap <= half;
+      } else if (format === "nmea") {
+        // NMEA minutes carry the same rounding as DDM.
+        const half = outputs.resolution.nmea.maximumErrorDegrees + ROUND_OFF;
+        within = latitudeGap <= half && longitudeGap <= half;
+      } else if (format === "ecef") {
+        // Three decimals on each axis: at most about 1.8 mm on the ground.
+        within = inverseGeodesic(point, { latitude, longitude }).distanceMetres <= 0.0018;
       } else if (format === "utm") {
         // Easting and northing to 1 mm: at most half a millimetre per axis.
         within = inverseGeodesic(point, { latitude, longitude }).distanceMetres <= 0.0008;
@@ -87,7 +94,9 @@ test("every position format reads back within its stated resolution and writes t
         within = latitudeGap <= half * (1 + 1e-9) && (Math.abs(latitude) >= 90 - half || longitudeGap <= half * (1 + 1e-9));
       }
       if (!within) failures.push(`${where}: read back as ${latitude}, ${longitude}`);
-      if (format !== "dd") {
+      if (format !== "dd" && format !== "ecef") {
+        // ECEF output rounds every axis to a millimetre, so reading it back
+        // and writing it again may differ in the last printed digit.
         const before = outputs[OUTPUT_OF[format]];
         const again = formatOutputs({ latitude, longitude }, options)[OUTPUT_OF[format]];
         // The centre of a square on a zone edge (or past 84°N / 80°S) can lie

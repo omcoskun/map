@@ -62,6 +62,25 @@ test("readPointText reads DMS, decimal commas, brackets and Turkish letters", ()
   assert.deepEqual(readPointText("−33.8688, 151.2093"), { status: "valid", latitude: "-33.8688", longitude: "151.2093", swapped: false });
 });
 
+test("readPointText reads an NMEA 0183 pair as decimal degrees", () => {
+  assert.deepEqual(readPointText("4807.038N, 01131.000E"), {
+    status: "valid",
+    latitude: "48.1173",
+    longitude: "11.5166666667",
+    swapped: false,
+  });
+  assert.deepEqual(readPointText("01131.000E 4807.038N"), {
+    status: "valid",
+    latitude: "48.1173",
+    longitude: "11.5166666667",
+    swapped: true,
+  });
+  const south = readPointText("0000.0000S, 00000.0000W");
+  assert.ok(Object.is(Number(south.latitude), -0));
+  assert.ok(Object.is(Number(south.longitude), -0));
+  assert.equal(readPointText("4807.038N").status, "invalid");
+});
+
 test("readNumberText reads one decimal number, with a point or a comma", () => {
   assert.deepEqual(readNumberText(""), { status: "empty" });
   for (const text of ["-", "+", ".", "-."]) assert.deepEqual(readNumberText(text), { status: "incomplete" }, text);

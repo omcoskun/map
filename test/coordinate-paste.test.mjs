@@ -132,6 +132,52 @@ test("a DMS or DDM pair finer than 10 decimals of a degree keeps its digits", ()
   }
 });
 
+test("NMEA 0183 pairs are recognised and converted by the core", () => {
+  const expected = [point("48.1173", "11.5166666667")];
+  for (const text of [
+    "4807.038N, 01131.000E",
+    "4807.038N,01131.000E",
+    "4807.038N 01131.000E",
+    "4807.038 N, 01131.000 E",
+    "4807.038,N,01131.000,E",
+    "4807.038,N 01131.000,E",
+    " 4807.038N , 01131.000E ",
+  ]) {
+    const result = parseCoordinatePaste(text);
+    assert.equal(result?.format, "nmea", text);
+    assert.deepEqual(result?.points, expected, text);
+    assert.equal(result?.swapped, false, text);
+  }
+  // The hemisphere letters decide the order; longitude first is not a swap.
+  const reversed = parseCoordinatePaste("01131.000E, 4807.038N");
+  assert.equal(reversed.format, "nmea");
+  assert.deepEqual(reversed.points, expected);
+  assert.equal(reversed.swapped, false);
+  // -0 stays south/west (GeographicLib's rule).
+  const south = parseCoordinatePaste("0000.0000S, 00000.0000W");
+  assert.equal(south.format, "nmea");
+  assert.ok(Object.is(Number(south.points[0].latitude), -0));
+  assert.ok(Object.is(Number(south.points[0].longitude), -0));
+  // One field, wrong digit counts, minutes past 59, the same axis twice,
+  // signs and out-of-range values are not an NMEA pair.
+  for (const text of [
+    "4807.038N",
+    "4807.038N, 01131.000N",
+    "48070.038N, 01131.000E",
+    "4807.038N, 1131.000E",
+    "4860.000N, 01131.000E",
+    "4807.038S, 01131.000E, 0",
+    "-4807.038N, 01131.000E",
+    "9000.001N, 01131.000E",
+    "4807.038N, 18131.000E",
+    "4807.038N, 01131.000E extra",
+  ]) {
+    assert.equal(parseCoordinatePaste(text), null, text);
+  }
+  // Ordinary decimal pairs are still decimal, not NMEA.
+  assert.equal(parseCoordinatePaste("48.1173, 11.5167").format, "decimal");
+});
+
 test("one DMS angle or a broken pair is not a pair", () => {
   for (const text of [`41°44'23.6"N`, `41° 44' 23.6"`, `41°44'23.6"N 34°01'03.7"N`, `41°74'23.6"N 34°01'03.7"E`]) {
     assert.equal(parseCoordinatePaste(text), null, text);
@@ -197,7 +243,7 @@ test("parseNumberPair reads two grid numbers in order without range checks", () 
   assert.deepEqual(parseNumberPair("3657926.37\t4856147.88"), { first: "3657926.37", second: "4856147.88" });
   assert.deepEqual(parseNumberPair("488015,988; 4420370,844"), { first: "488015.988", second: "4420370.844" });
   assert.deepEqual(parseNumberPair("−1.5\n2"), { first: "-1.5", second: "2" });
-  for (const text of ["488015.988", "1 2 3", "41.7 N 34.0 E", `41°44'23.6"N 34°01'03.7"E`, "41,34", "x"]) {
+  for (const text of ["488015.988", "1 2 3", "41.7 N 34.0 E", `41°44'23.6"N 34°01'03.7"E`, "4807.038N, 01131.000E", "41,34", "x"]) {
     assert.equal(parseNumberPair(text), null, text);
   }
 });

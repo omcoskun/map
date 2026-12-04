@@ -84,9 +84,25 @@ test("readPoint decodes GARS and GEOREF to the cell centres of the contract vect
   assert.ok(Math.abs(georef.sourceCellDegrees - 0.01 / 60) < 1e-18);
 });
 
+test("readPoint reads NMEA 0183 angles and ECEF Cartesian metres", () => {
+  assertPoint(readPoint("nmea", { nmeaLat: "4807.038N", nmeaLon: "01131.000E" }), 48 + 7.038 / 60, 11 + 31 / 60, "nmea");
+  // -0 is south/west (GeographicLib's rule), not a different zero.
+  const south = readPoint("nmea", { nmeaLat: "0000.0000S", nmeaLon: "00000.0000W" });
+  assert.ok(Object.is(south.latitude, -0), String(south.latitude));
+  assert.ok(Object.is(south.longitude, -0), String(south.longitude));
+  const ecef = core.geodeticToEcef(39.933365, 32.859742, 123.456);
+  const read = readPoint("ecef", { ecefX: String(ecef.x), ecefY: String(ecef.y), ecefZ: String(ecef.z) });
+  assertPoint(read, 39.933365, 32.859742, "ecef");
+  // The ECEF input keeps the ellipsoidal height; it is not the map elevation.
+  assert.ok(Math.abs(read.height - 123.456) < 1e-6, String(read.height));
+  assert.equal(read.sourceKind, "point");
+});
+
 test("readPoint passes core errors through and rejects an unknown format", () => {
   assert.throws(() => readPoint("mgrs", { mgrs: "36S VK 88015 2037" }), { name: "ConvertToolsError" });
   assert.throws(() => readPoint("dd", { ddLat: "abc", ddLon: "1" }), { code: "INVALID_NUMBER" });
+  assert.throws(() => readPoint("nmea", { nmeaLat: "3956.0019", nmeaLon: "03251.5845E" }), { code: "INVALID_ANGLE" });
+  assert.throws(() => readPoint("ecef", { ecefX: "abc", ecefY: "0", ecefZ: "0" }), { code: "INVALID_NUMBER" });
   assert.throws(() => readPoint("w3w", {}), { message: "Unknown input format w3w." });
 });
 
@@ -174,6 +190,43 @@ test("formatOutputs applies the GEOREF precision and the DMS and DDM digits", ()
   assert.equal(resolutionLabel("ddm", coarse.resolution.ddm, text), "±0.05′ çıktı yuvarlaması");
 });
 
+test("formatOutputs writes NMEA at nmeaDigits and ECEF at the ellipsoidal height", () => {
+  const ankara = readPoint("dd", ANKARA);
+  const outputs = formatOutputs(ankara, { nmeaDigits: 2, ecefHeight: 123.456 });
+  assert.equal(outputs.nmea, "3956.00N  03251.58E");
+  assert.equal(outputs.nmea, `${core.formatNmea(39.933365, "latitude", 2)}  ${core.formatNmea(32.859742, "longitude", 2)}`);
+  const ecef = core.geodeticToEcef(39.933365, 32.859742, 123.456);
+  assert.equal(outputs.ecef, `X ${ecef.x.toFixed(3)} m  Y ${ecef.y.toFixed(3)} m  Z ${ecef.z.toFixed(3)} m`);
+  assert.equal(resolutionLabel("nmea", outputs.resolution.nmea, text), "±0.005′ çıktı yuvarlaması");
+  assert.equal(resolutionLabel("ecef", outputs.resolution.ecef, text), "±0.0005 m çıktı yuvarlaması, eksen başına");
+  // The default is four minute digits and height 0.
+  const defaults = formatOutputs(ankara);
+  assert.equal(defaults.nmea, "3956.0019N  03251.5845E");
+  const zero = core.geodeticToEcef(39.933365, 32.859742, 0);
+  assert.equal(defaults.ecef, `X ${zero.x.toFixed(3)} m  Y ${zero.y.toFixed(3)} m  Z ${zero.z.toFixed(3)} m`);
+  // -0 is south/west in the NMEA text; it is not turned into +0.
+  assert.equal(formatOutputs({ latitude: -0, longitude: -0 }).nmea, "0000.0000S  00000.0000W");
+});
+
+test("ECEF reads its height back and writes the same point with it", () => {
+  const latitude = 39.933365;
+  const longitude = 32.859742;
+  const height = 123.456;
+  const ecef = core.geodeticToEcef(latitude, longitude, height);
+  const back = core.ecefToGeodetic(ecef.x, ecef.y, ecef.z);
+  assertPoint(back, latitude, longitude, "ecef round trip");
+  assert.ok(Math.abs(back.height - height) < 1e-6, String(back.height));
+  const source = readPoint("ecef", { ecefX: String(ecef.x), ecefY: String(ecef.y), ecefZ: String(ecef.z) });
+  const outputs = formatOutputs(source, { ecefHeight: source.height });
+  const values = valuesFrom("ecef", outputs, {}, { latitude: "", longitude: "" });
+  assert.deepEqual(values, {
+    ecefX: ecef.x.toFixed(3),
+    ecefY: ecef.y.toFixed(3),
+    ecefZ: ecef.z.toFixed(3),
+  });
+  // Without an explicit height the source's decoded height describes the same point.
+  assert.equal(formatOutputs(source).ecef, outputs.ecef);
+});
 test("readPointWithOptions reads an MGRS square at its centre or its south-west corner", () => {
   // decodeMgrs("36SVK8820", false) and (…, true): the 1 km square's corner and centre.
   const corner = readPointWithOptions("mgrs", { mgrs: "36SVK8820" }, { mgrsCorner: true });
@@ -197,6 +250,16 @@ test("readPosition says what a half-typed, empty or invalid input means and neve
   assert.equal(readPosition("mgrs", { mgrs: "  " }).status, "empty");
   assert.deepEqual(readPosition("mgrs", { mgrs: "36S VK 88015 2037" }), { status: "error", code: "INVALID_MGRS" });
   assert.equal(readPosition("utm", { zone: "36", hemisphere: "N", easting: "", northing: "" }).status, "empty");
+  assert.equal(readPosition("nmea", { nmeaLat: "", nmeaLon: "" }).status, "empty");
+  assert.deepEqual(readPosition("nmea", { nmeaLat: "4807.038N", nmeaLon: "01131.000N" }), {
+    status: "error",
+    code: "INVALID_ANGLE",
+  });
+  assert.equal(readPosition("ecef", { ecefX: "", ecefY: "", ecefZ: "" }).status, "empty");
+  assert.deepEqual(readPosition("ecef", { ecefX: "abc", ecefY: "0", ecefZ: "0" }), {
+    status: "error",
+    code: "INVALID_NUMBER",
+  });
 });
 
 test("positionSnippet writes the core calls that produced the outputs, and they run", () => {
@@ -208,6 +271,31 @@ test("positionSnippet writes the core calls that produced the outputs, and they 
   assert.ok(corner.includes("encodeGeoref(point.longitude, point.latitude, 2);"), corner);
   assert.ok(corner.includes('formatDms(point.latitude, "latitude", 0);'), corner);
   for (const snippet of [dd, corner]) {
+    assert.doesNotThrow(() => new Function(...Object.keys(core), snippet)(...Object.values(core)), snippet);
+  }
+});
+
+test("positionSnippet writes the NMEA and ECEF readers and their option calls", () => {
+  const nmea = positionSnippet("nmea", { nmeaLat: "3956.0019N", nmeaLon: "03251.5845E" }, { nmeaDigits: 2 });
+  assert.equal(
+    nmea,
+    [
+      'const point = fromNmea("3956.0019N", "03251.5845E");',
+      "coordinateResults(point, 5);",
+      'formatNmea(point.latitude, "latitude", 2);',
+      'formatNmea(point.longitude, "longitude", 2);',
+    ].join("\n"),
+  );
+  const ecef = positionSnippet(
+    "ecef",
+    { ecefX: "4113952.444", ecefY: "2657336.681", ecefZ: "4072394.283" },
+    { ecefHeight: 123.456 },
+  );
+  assert.match(ecef, /^const point = ecefToGeodetic\("4113952\.444", "2657336\.681", "4072394\.283"\);/);
+  assert.ok(ecef.includes('geodeticToEcef(point.latitude, point.longitude, "123.456");'), ecef);
+  const noHeight = positionSnippet("ecef", { ecefX: "1", ecefY: "2", ecefZ: "3" });
+  assert.ok(!noHeight.includes("geodeticToEcef"), noHeight);
+  for (const snippet of [nmea, ecef, noHeight]) {
     assert.doesNotThrow(() => new Function(...Object.keys(core), snippet)(...Object.values(core)), snippet);
   }
 });
@@ -225,13 +313,17 @@ test("valuesFrom fills the fields of the format switched to from the current pos
   const ankara = readPoint("dd", ANKARA);
   const outputs = formatOutputs(ankara);
   const point = { latitude: "39.933365", longitude: "32.859742" };
-  for (const format of ["dd", "dms", "ddm", "mgrs", "utm", "gars", "georef"]) {
+  for (const format of ["dd", "dms", "ddm", "nmea", "mgrs", "utm", "ecef", "gars", "georef"]) {
     const read = readPosition(format, valuesFrom(format, outputs, {}, point));
     assert.equal(read.status, "valid", format);
     // Within the format's own cell: GARS is 5′, the others are much finer.
     const tolerance = format === "gars" ? 0.05 : 1e-4;
     assert.ok(Math.abs(read.source.latitude - 39.933365) < tolerance, `${format} ${read.source.latitude}`);
   }
+  const nmea = valuesFrom("nmea", outputs, {}, point);
+  assert.deepEqual([nmea.nmeaLat, nmea.nmeaLon], outputs.nmea.split(/\s{2,}/));
+  const ecef = valuesFrom("ecef", outputs, {}, point);
+  assert.equal(`X ${ecef.ecefX} m  Y ${ecef.ecefY} m  Z ${ecef.ecefZ} m`, outputs.ecef);
   const ups = valuesFrom("utm", formatOutputs({ latitude: 85, longitude: 0 }), {}, point);
   assert.deepEqual([ups.zone, ups.hemisphere, ups.easting], ["0", "N", "2000000.000"]);
 });
