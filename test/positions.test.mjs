@@ -208,6 +208,31 @@ test("formatOutputs writes NMEA at nmeaDigits and ECEF at the ellipsoidal height
   assert.equal(formatOutputs({ latitude: -0, longitude: -0 }).nmea, "0000.0000S  00000.0000W");
 });
 
+test("an invalid height affects only the ECEF output and records its code", () => {
+  const ankara = readPoint("dd", ANKARA);
+  const base = formatOutputs(ankara);
+  for (const height of ["-", "1e", "abc", "--5"]) {
+    const outputs = formatOutputs(ankara, { ecefHeight: height });
+    assert.equal(outputs.ecef, null, height);
+    assert.equal(outputs.errors.ecef, "INVALID_NUMBER", height);
+    assert.equal(outputs.resolution.ecef.maximumErrorMetresPerAxis, 0.0005, height);
+    for (const key of ["dd", "dms", "ddm", "nmea", "mgrs", "utmUps", "gars", "georef"]) {
+      assert.equal(outputs[key], base[key], `${height} ${key}`);
+    }
+    // Switching to ECEF with the invalid height in place keeps the old fields.
+    assert.deepEqual(valuesFrom("ecef", outputs, { ecefX: "1" }, { latitude: "", longitude: "" }), { ecefX: "1" });
+  }
+  // An empty height is 0; a decimal comma and a negative height are numbers.
+  assert.equal(formatOutputs(ankara, { ecefHeight: "" }).ecef, base.ecef);
+  assert.equal(formatOutputs(ankara, { ecefHeight: "" }).errors.ecef, undefined);
+  const comma = formatOutputs(ankara, { ecefHeight: "12,5" });
+  assert.equal(comma.ecef, formatOutputs(ankara, { ecefHeight: 12.5 }).ecef);
+  assert.equal(comma.errors.ecef, undefined);
+  const negative = formatOutputs(ankara, { ecefHeight: "-5" });
+  assert.equal(negative.ecef, formatOutputs(ankara, { ecefHeight: -5 }).ecef);
+  assert.equal(negative.errors.ecef, undefined);
+});
+
 test("ECEF reads its height back and writes the same point with it", () => {
   const latitude = 39.933365;
   const longitude = 32.859742;
@@ -295,7 +320,13 @@ test("positionSnippet writes the NMEA and ECEF readers and their option calls", 
   assert.ok(ecef.includes('geodeticToEcef(point.latitude, point.longitude, "123.456");'), ecef);
   const noHeight = positionSnippet("ecef", { ecefX: "1", ecefY: "2", ecefZ: "3" });
   assert.ok(!noHeight.includes("geodeticToEcef"), noHeight);
-  for (const snippet of [nmea, ecef, noHeight]) {
+  for (const height of ["-", "1e", "abc", "--5"]) {
+    const invalid = positionSnippet("dd", { dd: "39.933365, 32.859742" }, { ecefHeight: height });
+    assert.ok(!invalid.includes("geodeticToEcef"), `${height}: ${invalid}`);
+  }
+  const comma = positionSnippet("dd", { dd: "39.933365, 32.859742" }, { ecefHeight: "12,5" });
+  assert.ok(comma.includes('geodeticToEcef(point.latitude, point.longitude, "12.5");'), comma);
+  for (const snippet of [nmea, ecef, noHeight, comma]) {
     assert.doesNotThrow(() => new Function(...Object.keys(core), snippet)(...Object.values(core)), snippet);
   }
 });

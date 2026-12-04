@@ -183,6 +183,7 @@ export function valuesFrom(format, outputs, values, point) {
       return { ...values, [format]: outputs[format] };
     case "ecef": {
       // "X 4113872.925 m  Y 2657285.318 m  Z 4072315.037 m"
+      if (typeof outputs.ecef !== "string") return values;
       const match = outputs.ecef.match(/^X (\S+) m\s+Y (\S+) m\s+Z (\S+) m$/);
       if (match == null) return values;
       return { ...values, ecefX: match[1], ecefY: match[2], ecefZ: match[3] };
@@ -207,10 +208,14 @@ function ecefText(value) {
   return /^-0\.000$/.test(text) ? "0.000" : text;
 }
 
-/** The height field of the output options as metres; empty means 0. */
+/** The height text as metres: empty means 0, a decimal comma works; null when not finite. */
 function heightOption(value) {
   const sourceText = String(value ?? "").trim();
-  return sourceText === "" ? 0 : sourceText.replace(",", ".");
+  if (sourceText === "") return 0;
+  const text = sourceText.replace(",", ".");
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return null;
+  const number = Number(text);
+  return Number.isFinite(number) ? number : null;
 }
 
 /**
@@ -218,11 +223,16 @@ function heightOption(value) {
  * the MGRS precision, with DMS, DDM, NMEA, ECEF and GEOREF written again at
  * their digits (formatDms, formatDdm, formatNmea, geodeticToEcef,
  * encodeGeoref), and the resolution entries to match.
+ *
+ * A height option that is not a finite number only affects the ECEF output:
+ * ecef is then null and errors.ecef holds the core code (INVALID_NUMBER),
+ * while every other output stays as it is.
  * @param {{ latitude: number, longitude: number, height?: number }} source
  * @param {{ mgrsPrecision?: number, georefPrecision?: number, dmsDigits?: number, ddmDigits?: number,
  *   nmeaDigits?: number, ecefHeight?: number | string }} options
  *   ecefHeight wins when given; otherwise an ECEF source's height is used.
- * @returns {object} the keys of coordinateResults, plus nmea and ecef
+ * @returns {object} the keys of coordinateResults, plus nmea, ecef (string or
+ *   null) and errors (a core code per failed output, currently only ecef)
  * @throws {import("@omcoskun/convert-tools").ConvertToolsError} INVALID_PRECISION, …
  */
 export function formatOutputs(source, options = {}) {
@@ -245,14 +255,26 @@ export function formatOutputs(source, options = {}) {
   const dmsStep = step(dmsDigits) / 3600;
   const ddmStep = step(ddmDigits) / 60;
   const nmeaStep = step(nmeaDigits) / 60;
-  const ecef = geodeticToEcef(latitude, longitude, height);
+  const errors = {};
+  let ecef = null;
+  if (height === null) {
+    errors.ecef = "INVALID_NUMBER";
+  } else {
+    const result = attempt(() => geodeticToEcef(latitude, longitude, height));
+    if (result.ok) {
+      ecef = `X ${ecefText(result.value.x)} m  Y ${ecefText(result.value.y)} m  Z ${ecefText(result.value.z)} m`;
+    } else {
+      errors.ecef = result.code;
+    }
+  }
   return {
     ...base,
     dms: `${formatDms(latitude, "latitude", dmsDigits)}  ${formatDms(longitude, "longitude", dmsDigits)}`,
     ddm: `${formatDdm(latitude, "latitude", ddmDigits)}  ${formatDdm(longitude, "longitude", ddmDigits)}`,
     nmea: `${formatNmea(latitude, "latitude", nmeaDigits)}  ${formatNmea(longitude, "longitude", nmeaDigits)}`,
-    ecef: `X ${ecefText(ecef.x)} m  Y ${ecefText(ecef.y)} m  Z ${ecefText(ecef.z)} m`,
+    ecef,
     georef: encodeGeoref(longitude, latitude, georefPrecision),
+    errors,
     resolution: {
       ...base.resolution,
       dms: { kind: "angular-rounding", stepDegrees: dmsStep, maximumErrorDegrees: dmsStep / 2 },
@@ -306,7 +328,7 @@ export function positionSnippet(format, values, options = {}) {
     lines.push(`formatNmea(point.latitude, "latitude", ${nmeaDigits});`, `formatNmea(point.longitude, "longitude", ${nmeaDigits});`);
   }
   const height = heightOption(ecefHeight);
-  if (Number(height) !== 0) {
+  if (height !== null && height !== 0) {
     lines.push(`geodeticToEcef(point.latitude, point.longitude, ${quoted(height)});`);
   }
   return lines.join("\n");
