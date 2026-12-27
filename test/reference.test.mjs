@@ -13,10 +13,10 @@ import { APP_ROOT, readJson } from "./support/files.mjs";
 const lang = readJson("public/lang.json");
 const config = readJson("public/config.json");
 
-test("every one of the 23 error codes has its meaning, in every language", () => {
+test("every one of the 24 error codes has its meaning, in every language", () => {
   for (const language of Object.keys(lang)) {
     const rows = errorRows(lang[language].errors);
-    assert.equal(rows.length, 23);
+    assert.equal(rows.length, 24);
     assert.deepEqual(
       rows.map((row) => row.code),
       [...ERROR_CODES],
@@ -62,7 +62,7 @@ test("the accuracy table has the six rows of the README, verbatim, with a decima
   }
   assert.deepEqual(
     accuracy.map((row) => row.difference),
-    ["4,8 nm", "0 / 3,2 nm", "3,3 nm", "15 nm", "11,2 nm / 10,0 nm", "0 / 1,4e-14°"],
+    ["4,8 nm", "0 / 3,2 nm", "3,3 nm", "4,2 nm", "11,2 nm / 10,0 nm", "0 / 1,4e-14°"],
   );
   assert.equal(accuracyRows(accuracy, "tr")[4].difference, "11,2 nm / 10,0 nm");
   assert.equal(accuracyRows(accuracy, "en")[4].difference, "11.2 nm / 10.0 nm");

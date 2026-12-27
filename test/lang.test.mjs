@@ -98,7 +98,7 @@ test("the text group holds exactly the keys the sources read", () => {
 });
 
 test("the errors group covers exactly the library's ERROR_CODES", () => {
-  assert.equal(errorCodes.length, 23);
+  assert.equal(errorCodes.length, 24);
   for (const language of config.languages) {
     assert.deepEqual(sorted(Object.keys(lang[language].errors)), sorted(errorCodes), language);
   }

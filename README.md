@@ -60,7 +60,7 @@ JavaScript çekirdeğinde ölçülen en büyük farklar (Java aynı vektörleri 
 | UTM/UPS ileri ve ters | GeoConvert 2.7 | 4,8 nm |
 | MGRS kodlama (birebir metin) / kare merkezi | GeoConvert 2.7 | 0 / 3,2 nm |
 | EPSG:326xx, 327xx, 5041, 5042 | GeoConvert, PolarStereographic | 3,3 nm |
-| EPSG:3857 | tanım formülü (Python) | 15 nm |
+| EPSG:3857 | tanım formülü (60 basamak) | 4,2 nm |
 | Geodezik ters (mesafe) / doğrudan (konum) | GeodSolve 2.7 | 11,2 nm / 10,0 nm |
 | GARS, GEOREF (birebir metin) / hücre merkezi | GeographicLib | 0 / 1,4e-14° |
 

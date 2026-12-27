@@ -100,7 +100,7 @@
       { "id": "utm-ups", "reference": "GeoConvert 2.7", "difference": "4,8 nm" },
       { "id": "mgrs", "reference": "GeoConvert 2.7", "difference": "0 / 3,2 nm" },
       { "id": "epsg-grids", "reference": "GeoConvert, PolarStereographic", "difference": "3,3 nm" },
-      { "id": "web-mercator", "reference": "tanım formülü (Python)", "difference": "15 nm" },
+      { "id": "web-mercator", "reference": "tanım formülü (60 basamak)", "difference": "4,2 nm" },
       { "id": "geodesic", "reference": "GeodSolve 2.7", "difference": "11,2 nm / 10,0 nm" },
       { "id": "gars-georef", "reference": "GeographicLib", "difference": "0 / 1,4e-14°" }
     ]
